@@ -1,4 +1,4 @@
-/*! Westfalia pdf-modal v1.0.17
+/*! Westfalia pdf-modal v1.0.18
  *  PDF-Links oeffnen in einem Overlay statt in einem neuen Tab.
  *  Blaettern, Zoomen, Download, Teilen. Rendert mit PDF.js auf Canvas,
  *  damit auch iOS/Android anzeigen koennen (iframe-PDF ist dort kaputt).
@@ -109,6 +109,14 @@
  *  blaettert absichtlich nicht - sonst kippt jedes kraeftige Scrollen ans Ende
  *  gleich die Seite um. Also hoechstens zwei Wische. Nach dem Blaettern steht
  *  der Zoom wieder auf 1, wie bisher.
+ *
+ *  v1.0.18: Range-Laden auch vom Webflow-CDN. Seit die PDFs dort liegen
+ *  (16.09.), gibt das CDN Accept-Ranges/Content-Range nicht per CORS frei;
+ *  PDF.js erkennt die Range-Faehigkeit dann nicht und laedt die ganze Datei
+ *  (Preisliste: 10 MB bei jedem Oeffnen). Jetzt holt das Modal die Laenge per
+ *  HEAD (Content-Length ist ohne Freigabe lesbar) und die Bytes per eigener
+ *  Range-Anfrage (Preflight erlaubt "range") ueber PDFDataRangeTransport.
+ *  Scheitert das, laeuft alles wie bisher ueber die URL.
  */
 (function () {
   'use strict';
@@ -494,20 +502,51 @@
     load(seq);
   }
 
+  /* Eigene Range-Quelle fuer PDF.js (v1.0.18). Liefert einen
+     PDFDataRangeTransport oder wirft, dann laedt PDF.js wie bisher per URL. */
+  var CHUNK = 65536;                      /* = rangeChunkSize von PDF.js */
+  function rangeSource(p, url) {
+    if (!window.fetch || !p.PDFDataRangeTransport) return Promise.reject(0);
+    function part(b, e) {
+      return fetch(url, { headers: { Range: 'bytes=' + b + '-' + (e - 1) } }).then(function (r) {
+        if (r.status !== 206) throw new Error('range ' + r.status);
+        return r.arrayBuffer();
+      });
+    }
+    return fetch(url, { method: 'HEAD' }).then(function (r) {
+      var len = +r.headers.get('content-length');
+      if (!r.ok || !(len > 2 * CHUNK)) throw 0;
+      return part(0, CHUNK).then(function (buf) {
+        if (buf.byteLength !== CHUNK) throw 0;
+        var t = new p.PDFDataRangeTransport(len, new Uint8Array(buf));
+        t.requestDataRange = function (b, e) {
+          part(b, e).then(function (ab) { t.onDataRange(b, new Uint8Array(ab)); })['catch'](function (err) {
+            if (window.console) console.warn('[pdf-modal] range', err);
+          });
+        };
+        return t;
+      });
+    });
+  }
+
   function load(my) {
     lib().then(function (p) {
       if (my !== seq) return;
       busy(true);
-      loadingTask = p.getDocument({
-        url: curUrl,
-        isEvalSupported: false,           /* Gegenmassnahme zu CVE-2024-4367 */
-        disableStream: true,              /* nicht die ganze Datei streamen ... */
-        disableAutoFetch: true,           /* ... sondern nur die Bytes der Seite */
-        cMapUrl: PDFJS + 'cmaps/',
-        cMapPacked: true,
-        standardFontDataUrl: PDFJS + 'standard_fonts/'
+      return rangeSource(p, curUrl).then(null, function () { return null; }).then(function (t) {
+        if (my !== seq) return;
+        var o = {
+          isEvalSupported: false,           /* Gegenmassnahme zu CVE-2024-4367 */
+          disableStream: true,              /* nicht die ganze Datei streamen ... */
+          disableAutoFetch: true,           /* ... sondern nur die Bytes der Seite */
+          cMapUrl: PDFJS + 'cmaps/',
+          cMapPacked: true,
+          standardFontDataUrl: PDFJS + 'standard_fonts/'
+        };
+        if (t) o.range = t; else o.url = curUrl;
+        loadingTask = p.getDocument(o);
+        return loadingTask.promise;
       });
-      return loadingTask.promise;
     }).then(function (d) {
       if (my !== seq || !d) return;
       doc = d;
