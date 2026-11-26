@@ -108,7 +108,7 @@
  *  weiter nach links wischt, blaettert; die Geste, die erst zum Rand fuehrt,
  *  blaettert absichtlich nicht - sonst kippt jedes kraeftige Scrollen ans Ende
  *  gleich die Seite um. Also hoechstens zwei Wische. Nach dem Blaettern steht
- *  der Zoom wieder auf 1, wie bisher.
+ *  der Zoom wieder auf 1, wie bisher (seit 1.0.19 nicht mehr, s. u.).
  *
  *  v1.0.18: Range-Laden auch vom Webflow-CDN. Seit die PDFs dort liegen
  *  (16.09.), gibt das CDN Accept-Ranges/Content-Range nicht per CORS frei;
@@ -117,6 +117,11 @@
  *  HEAD (Content-Length ist ohne Freigabe lesbar) und die Bytes per eigener
  *  Range-Anfrage (Preflight erlaubt "range") ueber PDFDataRangeTransport.
  *  Scheitert das, laeuft alles wie bisher ueber die URL.
+ *
+ *  v1.0.19: der Zoom bleibt beim Blaettern stehen (Knoepfe, Wisch, Sprung).
+ *  Wer eingezoomt liest, liest auf der naechsten Seite eingezoomt weiter;
+ *  die neue Seite beginnt oben links. Zurueck auf 1 nur noch beim Oeffnen
+ *  und beim Umschalten Einzel-/Doppelseite.
  */
 (function () {
   'use strict';
@@ -818,9 +823,10 @@
     if (spreadNow() && n > 1) n = leftOf(n);
     if (n === pageNo) return;
     pageNo = n;
-    zoom = 1;
-    /* Nicht sofort auf 0 springen: die alte Seite steht noch, bis die neue
-       fertig ist - sie wuerde sonst vor dem Wechsel wegrucken. */
+    /* Seit 1.0.19 bleibt der Zoom beim Blaettern stehen; die neue Seite
+       beginnt oben links. Nicht sofort auf 0 springen: die alte Seite steht
+       noch, bis die neue fertig ist - sie wuerde sonst vor dem Wechsel
+       wegrucken. */
     pendingScroll = { left: 0, top: 0 };
     pendingAnchor = null;
     render(seq);
