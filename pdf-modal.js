@@ -129,6 +129,9 @@
  *  Modal selbst, an der Stelle, die sie bei Zoom 1 neben der Seite haben,
  *  und bleiben dort, egal wie weit gezoomt oder gescrollt wird.
  *  v1.0.21: Abstand Knopf-Seite wieder aus dem gap der Reihe (PdfSeitenknoepfeV1).
+ *  v1.0.22: Knopf "100 %" zwischen Verkleinern und Vergroessern: ein Klick
+ *  zurueck auf die ganze Seite (Zoom 1). Bei Zoom 1 ausgegraut. Taste 0
+ *  tut dasselbe. Wie +/- nur mit Maus (Touch: Doppeltippen, Pinch).
  */
 (function () {
   'use strict';
@@ -162,6 +165,7 @@
       next: 'Nächste Seite',
       zoomIn: 'Vergrößern',
       zoomOut: 'Verkleinern',
+      zoomReset: 'Zurück auf 100 %',
       copied: 'Link kopiert',
       page: 'Seite',
       jump: 'Seite aufrufen',
@@ -179,6 +183,7 @@
       next: 'Next page',
       zoomIn: 'Zoom in',
       zoomOut: 'Zoom out',
+      zoomReset: 'Reset to 100%',
       copied: 'Link copied',
       page: 'Page',
       jump: 'Go to page',
@@ -314,6 +319,8 @@
       '#wf-pdf .wf-pdf-side:disabled{opacity:.35;background:rgba(33,30,34,.55)}',
       '@media(pointer:fine){#wf-pdf:not(.wf-pdf-1p) .wf-pdf-side{display:flex}}',
       '@media(max-width:600px){#wf-pdf-title{font-size:.72rem}#wf-pdf-view{padding:.5rem .25rem}}',
+      '#wf-pdf .wf-pdf-btn.wf-pdf-fit{width:auto;min-width:3.4rem;padding:0 .55rem;border-radius:1.25rem;',
+      'font-family:Oswald,"Oswald Local",sans-serif;font-size:.78rem;letter-spacing:.06em;white-space:nowrap}',
       '@media(pointer:coarse){#wf-pdf .wf-pdf-zoom{display:none}}'
     ].join('');
     document.head.appendChild(s);
@@ -335,6 +342,7 @@
         '<div id="wf-pdf-title"></div>' +
         '<button class="wf-pdf-btn" data-act="spread" style="display:none"></button>' +
         '<button class="wf-pdf-btn wf-pdf-zoom" data-act="out">' + icon('<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4.4-4.4"/>') + '</button>' +
+        '<button class="wf-pdf-btn wf-pdf-zoom wf-pdf-fit" data-act="fit" disabled></button>' +
         '<button class="wf-pdf-btn wf-pdf-zoom" data-act="in">' + icon('<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4.4-4.4"/>') + '</button>' +
         '<button class="wf-pdf-btn" data-act="dl">' + icon('<path d="M12 3v12M7.5 10.5 12 15l4.5-4.5M4 20h16"/>') + '</button>' +
         '<button class="wf-pdf-btn" data-act="share">' + icon('<path d="M12 15V4M8 7.5 12 3.5l4 4M5 13v6.5h14V13"/>') + '</button>' +
@@ -396,12 +404,19 @@
   }
 
   function label() {
-    var m = { out: 'zoomOut', 'in': 'zoomIn', dl: 'download', share: 'share', close: 'close', prev: 'prev', next: 'next', jump: 'jump' };
+    var m = { out: 'zoomOut', 'in': 'zoomIn', fit: 'zoomReset', dl: 'download', share: 'share', close: 'close', prev: 'prev', next: 'next', jump: 'jump' };
     var b = el.root.querySelectorAll('[data-act]');
     for (var i = 0; i < b.length; i++) {
       var k = m[b[i].getAttribute('data-act')];
       if (k) { b[i].setAttribute('aria-label', t(k)); b[i].setAttribute('title', t(k)); }
     }
+    el.root.querySelector('[data-act="fit"]').textContent = lang() === 'en' ? '100%' : '100\u00a0%';
+  }
+
+  /* "100 %" nur anklickbar, wenn wirklich gezoomt ist */
+  function zoomUi() {
+    var f = el && el.root.querySelector('[data-act="fit"]');
+    if (f) f.disabled = zoom <= 1.005;
   }
 
   function toast(text) {
@@ -857,6 +872,7 @@
     var i;
     for (i = 0; i < ps.length; i++) ps[i].disabled = pageNo <= 1;
     for (i = 0; i < ns.length; i++) ns[i].disabled = nextPage() > pageCount;
+    zoomUi();
   }
 
   function goTo(n) {
@@ -927,6 +943,7 @@
     }
     var old = zoom;
     zoom = z;
+    zoomUi();
     var r = z / old;
     var cx = (ax == null ? el.view.clientWidth / 2 : ax);
     var cy = (ay == null ? el.view.clientHeight / 2 : ay);
@@ -998,6 +1015,7 @@
     else if (a === 'next') go(1);
     else if (a === 'in') setZoom(zoom * 1.35);
     else if (a === 'out') setZoom(zoom / 1.35);
+    else if (a === 'fit') setZoom(1);
     else if (a === 'jump') openJump();
     else if (a === 'dl') download();
     else if (a === 'share') share();
@@ -1037,6 +1055,7 @@
     else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); go(-1); }
     else if (k === '+' || k === '=') { e.preventDefault(); setZoom(zoom * 1.35); }
     else if (k === '-') { e.preventDefault(); setZoom(zoom / 1.35); }
+    else if (k === '0') { e.preventDefault(); setZoom(1); }
   }
 
   /* Touch: 2 Finger = Pinch (Live-Transform, danach scharf neu rendern),
