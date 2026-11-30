@@ -132,6 +132,12 @@
  *  v1.0.22: Knopf "100 %" zwischen Verkleinern und Vergroessern: ein Klick
  *  zurueck auf die ganze Seite (Zoom 1). Bei Zoom 1 ausgegraut. Taste 0
  *  tut dasselbe. Wie +/- nur mit Maus (Touch: Doppeltippen, Pinch).
+ *  v1.0.23: behoben (alt, auf langsamen Verbindungen sichtbar): kam ein Zoom,
+ *  waehrend noch ein Rendern fuer den vorigen Zoom lief, setzte das spaete
+ *  Rendern die alte Groesse wieder ein ("100 %" blieb gross), und die
+ *  CSS-Skalierung rechnete vom falschen Zoom aus. Jetzt merkt sich das Modal,
+ *  welcher Zoom tatsaechlich zu sehen ist (shownZoom), und verwirft ein
+ *  Rendern, dessen Zoom inzwischen ueberholt ist.
  */
 (function () {
   'use strict';
@@ -209,6 +215,7 @@
   var pageNo = 1;
   var pageCount = 0;
   var zoom = 1;
+  var shownZoom = 1;      /* Zoom, dem die angezeigte Canvas-Groesse entspricht */
   var curUrl = '';
   var curTitle = '';
   var curFile = '';
@@ -785,7 +792,8 @@
       var cols = pages.length;
       var fit = fitScale(vp1, cols);
       placeSides(vp1.width * fit * cols);
-      var scale = fit * zoom;
+      var zAt = zoom;
+      var scale = fit * zAt;
       /* Auf Touch mit Vorrat rendern, damit Pinch-Zoom ohne Neurendern scharf
          bleibt. Auf dem Desktop bringt das nichts: dort aendert der Zoom die
          Layoutgroesse, das laesst sich nicht wegpuffern. */
@@ -816,6 +824,13 @@
 
       return Promise.all(proms).then(function () {
         if (my !== seq || n !== pageNo) return;
+        /* Zoom hat sich waehrenddessen geaendert (per CSS schon umgesetzt):
+           dieses Bild ist veraltet, nicht einsetzen. */
+        if (zAt !== zoom) {
+          for (var q = 0; q < offs.length; q++) offs[q].width = offs[q].height = 0;
+          return;
+        }
+        shownZoom = zAt;
         /* Ein einziger synchroner Block: Dehnung weg, neue Groessen, Bild
            eingesetzt, Scrollstand gesetzt. Der Browser malt nichts dazwischen,
            deshalb gibt es kein Leerbild. */
@@ -941,10 +956,11 @@
       if (now) { el.stage.style.transform = ''; el.stage.style.transformOrigin = ''; }
       return;
     }
-    var old = zoom;
     zoom = z;
     zoomUi();
-    var r = z / old;
+    /* Verhaeltnis zur tatsaechlich gezeigten Groesse, nicht zum letzten
+       Zielwert - der kann noch im Rendern stecken. */
+    var r = z / shownZoom;
     var cx = (ax == null ? el.view.clientWidth / 2 : ax);
     var cy = (ay == null ? el.view.clientHeight / 2 : ay);
     var anchor = anchorOf(cx, cy);
@@ -955,6 +971,7 @@
       el.stage.style.transform = '';
       el.stage.style.transformOrigin = '';
       doResize(r);
+      shownZoom = z;
       applyAnchor(anchor);
       pendingScroll = pendingAnchor = null;
       clearTimeout(rerenderTimer);
