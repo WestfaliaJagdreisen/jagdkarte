@@ -128,6 +128,7 @@
  *  verschwanden bei starkem Zoom ganz aus dem Bild. Jetzt haengen sie am
  *  Modal selbst, an der Stelle, die sie bei Zoom 1 neben der Seite haben,
  *  und bleiben dort, egal wie weit gezoomt oder gescrollt wird.
+ *  v1.0.21: Abstand Knopf-Seite wieder aus dem gap der Reihe (PdfSeitenknoepfeV1).
  */
 (function () {
   'use strict';
@@ -706,12 +707,16 @@
     el.view.scrollTop = Math.max(0, el.view.scrollTop + (sr.top + a.fy * sr.height) - (vr.top + a.ay));
   }
 
-  /* Platz der beiden Seitenknoepfe samt Abstand (wie frueher die Reihe mit
-     gap 1.75rem). 0, wenn sie ausgeblendet sind (Touch, einseitige Datei). */
-  var SIDE_GAP = 28;
+  /* Platz der beiden Seitenknoepfe samt Abstand. Der Abstand ist weiter der
+     gap der Reihe (1.75rem, PdfSeitenknoepfeV1 setzt 2rem), damit Overrides
+     wie bisher greifen. 0, wenn die Knoepfe ausgeblendet sind. */
+  function sideGap() {
+    var g = parseFloat(window.getComputedStyle(el.row).columnGap);
+    return g > 0 ? g : 28;
+  }
   function sideSpace() {
     var w = el.sides[0].offsetWidth;
-    return w ? 2 * (w + SIDE_GAP) : 0;
+    return w ? 2 * (w + sideGap()) : 0;
   }
 
   /* Knoepfe dorthin, wo sie bei Zoom 1 neben der Seite stehen. Gemessen an
@@ -720,13 +725,13 @@
   function placeSides(pageW) {
     var w = el.sides[0].offsetWidth;
     if (!w) return;
-    var h = el.sides[0].offsetHeight;
+    var h = el.sides[0].offsetHeight, gap = sideGap();
     var vw = el.view.offsetWidth, vl = el.view.offsetLeft;
     var cx = vl + vw / 2;
     var top = Math.round(el.view.offsetTop + el.view.offsetHeight / 2 - h / 2);
     var min = vl + 8, max = vl + vw - w - 8;
-    var lx = Math.round(Math.min(max, Math.max(min, cx - pageW / 2 - SIDE_GAP - w)));
-    var rx = Math.round(Math.min(max, Math.max(min, cx + pageW / 2 + SIDE_GAP)));
+    var lx = Math.round(Math.min(max, Math.max(min, cx - pageW / 2 - gap - w)));
+    var rx = Math.round(Math.min(max, Math.max(min, cx + pageW / 2 + gap)));
     el.sides[0].style.left = lx + 'px';
     el.sides[1].style.left = rx + 'px';
     el.sides[0].style.top = el.sides[1].style.top = top + 'px';
