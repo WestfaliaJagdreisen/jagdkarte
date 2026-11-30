@@ -122,6 +122,12 @@
  *  Wer eingezoomt liest, liest auf der naechsten Seite eingezoomt weiter;
  *  die neue Seite beginnt oben links. Zurueck auf 1 nur noch beim Oeffnen
  *  und beim Umschalten Einzel-/Doppelseite.
+ *
+ *  v1.0.20: die runden Seitenknoepfe (Desktop) stehen fest. Sie sassen in der
+ *  scrollenden Reihe neben der Seite: beim Zoomen wanderten sie mit und
+ *  verschwanden bei starkem Zoom ganz aus dem Bild. Jetzt haengen sie am
+ *  Modal selbst, an der Stelle, die sie bei Zoom 1 neben der Seite haben,
+ *  und bleiben dort, egal wie weit gezoomt oder gescrollt wird.
  */
 (function () {
   'use strict';
@@ -295,12 +301,15 @@
       '#wf-pdf-toast.is-on{opacity:1}',
       '#wf-pdf-row{margin:auto;display:flex;align-items:center;gap:1.75rem}',
       '#wf-pdf-stage{margin:0}',   /* Zentrierung uebernimmt jetzt die Reihe */
-      '#wf-pdf .wf-pdf-side{display:none;width:2.75rem;height:2.75rem;border-radius:50%;',
-      'background:rgba(33,30,34,.55);border:1px solid rgba(245,241,232,.18);opacity:.85;',
+      '#wf-pdf .wf-pdf-side{display:none;position:absolute;z-index:2;left:0;top:50%;',
+      'width:2.75rem;height:2.75rem;border-radius:50%;',
+      /* dunkler als frueher (.55/.85): eingezoomt liegen sie auf weissem Papier */
+      'background:rgba(33,30,34,.72);border:1px solid rgba(245,241,232,.22);opacity:.92;',
+      'box-shadow:0 2px 10px rgba(0,0,0,.3);',
       'transition:opacity .15s ease,background-color .15s ease}',
       '#wf-pdf .wf-pdf-side svg{width:16px;height:27px;fill:none;stroke:#F5F1E8;stroke-width:2;',
       'stroke-linecap:round;stroke-linejoin:round}',
-      '#wf-pdf .wf-pdf-side:hover{opacity:1;background:rgba(33,30,34,.8)}',
+      '#wf-pdf .wf-pdf-side:hover{opacity:1;background:rgba(33,30,34,.88)}',
       '#wf-pdf .wf-pdf-side:disabled{opacity:.35;background:rgba(33,30,34,.55)}',
       '@media(pointer:fine){#wf-pdf:not(.wf-pdf-1p) .wf-pdf-side{display:flex}}',
       '@media(max-width:600px){#wf-pdf-title{font-size:.72rem}#wf-pdf-view{padding:.5rem .25rem}}',
@@ -331,13 +340,14 @@
         '<button class="wf-pdf-btn" data-act="close">' + icon('<path d="M6 6l12 12M18 6 6 18"/>') + '</button>' +
       '</div>' +
       '<div id="wf-pdf-view"><div id="wf-pdf-row">' +
-        '<button class="wf-pdf-btn wf-pdf-side" data-act="prev">' +
-          '<svg viewBox="0 0 24 40" aria-hidden="true"><path d="M17 4 6 20l11 16"/></svg></button>' +
         '<div id="wf-pdf-stage"><canvas id="wf-pdf-canvas"></canvas>' +
         '<canvas id="wf-pdf-canvas2"></canvas></div>' +
-        '<button class="wf-pdf-btn wf-pdf-side" data-act="next">' +
-          '<svg viewBox="0 0 24 40" aria-hidden="true"><path d="M7 4 18 20 7 36"/></svg></button>' +
         '</div><div id="wf-pdf-msg"></div></div>' +
+      /* Ausserhalb der scrollenden Flaeche: so zoomen und scrollen sie nicht mit */
+      '<button class="wf-pdf-btn wf-pdf-side" data-act="prev">' +
+        '<svg viewBox="0 0 24 40" aria-hidden="true"><path d="M17 4 6 20l11 16"/></svg></button>' +
+      '<button class="wf-pdf-btn wf-pdf-side" data-act="next">' +
+        '<svg viewBox="0 0 24 40" aria-hidden="true"><path d="M7 4 18 20 7 36"/></svg></button>' +
       '<div id="wf-pdf-foot">' +
         '<button class="wf-pdf-btn" data-act="prev">' + icon('<path d="M14.5 5 8 12l6.5 7"/>') + '</button>' +
         '<div id="wf-pdf-pageno" data-act="jump"></div>' +
@@ -358,6 +368,7 @@
       prog: o.querySelector('#wf-pdf-prog'),
       view: o.querySelector('#wf-pdf-view'),
       row: o.querySelector('#wf-pdf-row'),
+      sides: o.querySelectorAll('.wf-pdf-side'),
       stage: o.querySelector('#wf-pdf-stage'),
       canvas: o.querySelector('#wf-pdf-canvas'),
       canvas2: o.querySelector('#wf-pdf-canvas2'),
@@ -695,14 +706,42 @@
     el.view.scrollTop = Math.max(0, el.view.scrollTop + (sr.top + a.fy * sr.height) - (vr.top + a.ay));
   }
 
+  /* Platz der beiden Seitenknoepfe samt Abstand (wie frueher die Reihe mit
+     gap 1.75rem). 0, wenn sie ausgeblendet sind (Touch, einseitige Datei). */
+  var SIDE_GAP = 28;
+  function sideSpace() {
+    var w = el.sides[0].offsetWidth;
+    return w ? 2 * (w + SIDE_GAP) : 0;
+  }
+
+  /* Knoepfe dorthin, wo sie bei Zoom 1 neben der Seite stehen. Gemessen an
+     offsetWidth/-Height der Ansicht, damit eine beim Zoomen auftauchende
+     Scrollleiste sie nicht verschiebt. Nie ueber den Fensterrand hinaus. */
+  function placeSides(pageW) {
+    var w = el.sides[0].offsetWidth;
+    if (!w) return;
+    var h = el.sides[0].offsetHeight;
+    var vw = el.view.offsetWidth, vl = el.view.offsetLeft;
+    var cx = vl + vw / 2;
+    var top = Math.round(el.view.offsetTop + el.view.offsetHeight / 2 - h / 2);
+    var min = vl + 8, max = vl + vw - w - 8;
+    var lx = Math.round(Math.min(max, Math.max(min, cx - pageW / 2 - SIDE_GAP - w)));
+    var rx = Math.round(Math.min(max, Math.max(min, cx + pageW / 2 + SIDE_GAP)));
+    el.sides[0].style.left = lx + 'px';
+    el.sides[1].style.left = rx + 'px';
+    el.sides[0].style.top = el.sides[1].style.top = top + 'px';
+  }
+
   function fitScale(vp1, cols) {
     cols = cols || 1;
     /* Die Knoepfe stehen neben der Seite, ihr Platz gehoert nicht zur Seite -
        sonst waechst die Doppelseite in einem knappen Fenster in den
        Querscroll hinein. Bei ausgeblendeten Knoepfen ist die Differenz 0. */
-    var side = el.row.offsetWidth - el.stage.offsetWidth;
-    var availW = el.view.clientWidth - 16 - Math.max(0, side);
-    var availH = el.view.clientHeight - 32;
+    var side = sideSpace();
+    /* offset statt client: eine Scrollleiste, die erst beim Zoomen kommt,
+       darf die Grundgroesse (und damit die Knopfposition) nicht verschieben. */
+    var availW = el.view.offsetWidth - 16 - side;
+    var availH = el.view.offsetHeight - 32;
     if (availW < 80 || availH < 80) return 1;
     /* Immer die ganze Seite, auch einseitig. Auf Breite fuellen sah auf dem
        Telefon im Hochformat gleich aus - dort ist die Breite ohnehin der
@@ -724,7 +763,9 @@
       if (my !== seq || n !== pageNo) return;
       var vp1 = pages[0].getViewport({ scale: 1 });
       var cols = pages.length;
-      var scale = fitScale(vp1, cols) * zoom;
+      var fit = fitScale(vp1, cols);
+      placeSides(vp1.width * fit * cols);
+      var scale = fit * zoom;
       /* Auf Touch mit Vorrat rendern, damit Pinch-Zoom ohne Neurendern scharf
          bleibt. Auf dem Desktop bringt das nichts: dort aendert der Zoom die
          Layoutgroesse, das laesst sich nicht wegpuffern. */
