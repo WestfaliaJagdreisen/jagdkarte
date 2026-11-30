@@ -138,6 +138,19 @@
  *  CSS-Skalierung rechnete vom falschen Zoom aus. Jetzt merkt sich das Modal,
  *  welcher Zoom tatsaechlich zu sehen ist (shownZoom), und verwirft ein
  *  Rendern, dessen Zoom inzwischen ueberholt ist.
+ *
+ *  v1.0.24: Zoom wie im Acrobat (Desktop). "100 %" ist jetzt die
+ *  Originalgroesse der PDF (96/72 px je pt, wie der PDF-Viewer von Chrome
+ *  und PDF.js), unabhaengig von der Fenstergroesse. Leiste:
+ *  [-] [88 % v] [+] [1:1] [Seite einpassen]. Das Prozentfeld oeffnet ein Menue:
+ *  Originalgroesse, Seite einpassen, Breite einpassen, 50-300 %.
+ *  Intern bleibt `zoom` der Faktor auf "Seite einpassen" (Wisch-, Rand- und
+ *  Renderlogik unveraendert); dazu kommt ein Modus (page / width / abs), aus
+ *  dem `zoom` bei jedem Rendern neu berechnet wird - so bleibt 100 % beim
+ *  Aendern der Fenstergroesse 100 % und "einpassen" passt neu ein.
+ *  +/- springen wie im Acrobat auf die naechste Stufe. Tasten: 0 Seite,
+ *  1 Originalgroesse, 2 Breite (auch mit Strg/Cmd). Desktop: 25-300 %.
+ *  Touch unveraendert (Pinch zwischen Seite einpassen und 4-fach).
  */
 (function () {
   'use strict';
@@ -149,8 +162,12 @@
   var LIB = PDFJS + 'legacy/build/pdf.min.mjs';
   var WORKER = PDFJS + 'legacy/build/pdf.worker.min.mjs';
 
-  var MAX_ZOOM = 4;
+  var MAX_ZOOM = 4;                          /* Touch: relativ zu "Seite einpassen" */
   var MIN_ZOOM = 1;
+  var CSS_UNIT = 96 / 72;                    /* 100 % = 1 pt -> 96/72 CSS-px */
+  var ABS_MIN = 0.25, ABS_MAX = 3;           /* Desktop, absolut */
+  var STEPS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3];
+  var PRESETS = [0.5, 0.75, 1, 1.25, 1.5, 2, 3];
   var DBL_ZOOM = 2.2;
   var MAX_PIXELS = 9e6;    /* Canvas-Obergrenze; beim Tausch liegen kurz zwei Saetze */
   var SWIPE_PX = 45;      /* Mindestweg auf der Hauptachse */
@@ -171,7 +188,10 @@
       next: 'Nächste Seite',
       zoomIn: 'Vergrößern',
       zoomOut: 'Verkleinern',
-      zoomReset: 'Zurück auf 100 %',
+      zoomPct: 'Zoom',
+      actual: 'Originalgröße (100 %)',
+      fitPage: 'Seite einpassen',
+      fitWidth: 'Breite einpassen',
       copied: 'Link kopiert',
       page: 'Seite',
       jump: 'Seite aufrufen',
@@ -189,7 +209,10 @@
       next: 'Next page',
       zoomIn: 'Zoom in',
       zoomOut: 'Zoom out',
-      zoomReset: 'Reset to 100%',
+      zoomPct: 'Zoom',
+      actual: 'Actual size (100%)',
+      fitPage: 'Fit page',
+      fitWidth: 'Fit width',
       copied: 'Link copied',
       page: 'Page',
       jump: 'Go to page',
@@ -216,6 +239,11 @@
   var pageCount = 0;
   var zoom = 1;
   var shownZoom = 1;      /* Zoom, dem die angezeigte Canvas-Groesse entspricht */
+  var zoomMode = 'page';  /* 'page' | 'width' | 'abs' */
+  var zoomAbs = 1;        /* bei 'abs': Massstab, 1 = 100 % */
+  var lastFit = 0;        /* Massstab "Seite einpassen" beim letzten Rendern */
+  var lastFitW = 0;       /* Massstab "Breite einpassen" */
+  var menuOpen = false;
   var curUrl = '';
   var curTitle = '';
   var curFile = '';
@@ -326,8 +354,30 @@
       '#wf-pdf .wf-pdf-side:disabled{opacity:.35;background:rgba(33,30,34,.55)}',
       '@media(pointer:fine){#wf-pdf:not(.wf-pdf-1p) .wf-pdf-side{display:flex}}',
       '@media(max-width:600px){#wf-pdf-title{font-size:.72rem}#wf-pdf-view{padding:.5rem .25rem}}',
-      '#wf-pdf .wf-pdf-btn.wf-pdf-fit{width:auto;min-width:3.4rem;padding:0 .55rem;border-radius:1.25rem;',
-      'font-family:Oswald,"Oswald Local",sans-serif;font-size:.78rem;letter-spacing:.06em;white-space:nowrap}',
+      /* Zoomgruppe im Stil des Acrobat: - [88 % v] + | 1:1 Seite */
+      '#wf-pdf .wf-pdf-pct{width:auto;min-width:4.9rem;padding:0 .5rem 0 .7rem;border-radius:.3rem;gap:.3rem;',
+      'font-family:Oswald,"Oswald Local",sans-serif;font-size:.8rem;letter-spacing:.06em;white-space:nowrap;',
+      'font-variant-numeric:tabular-nums;border:1px solid rgba(245,241,232,.22);height:2rem;margin:0 .15rem}',
+      '#wf-pdf .wf-pdf-pct svg{width:.6rem;height:.6rem;stroke-width:2.2;opacity:.75}',
+      '#wf-pdf .wf-pdf-pct[aria-expanded="true"]{background:rgba(245,241,232,.12);opacity:1}',
+      '#wf-pdf .wf-pdf-sep{flex:0 0 auto;width:1px;height:1.4rem;background:rgba(245,241,232,.18);margin:0 .35rem}',
+      '#wf-pdf .wf-pdf-one{font-family:Oswald,"Oswald Local",sans-serif;font-size:.8rem;letter-spacing:.04em}',
+      '#wf-pdf .wf-pdf-btn[aria-pressed="true"]{color:#C9A961;opacity:1;background:rgba(201,169,97,.14)}',
+      '#wf-pdf-menu{position:absolute;z-index:3;display:none;min-width:13.5rem;padding:.35rem 0;',
+      'background:#2A2629;border:1px solid rgba(245,241,232,.16);border-radius:.35rem;',
+      'box-shadow:0 12px 32px rgba(0,0,0,.45)}',
+      '#wf-pdf-menu.is-on{display:block}',
+      '#wf-pdf-menu button{display:flex;align-items:center;width:100%;border:0;background:transparent;',
+      'color:#F5F1E8;font:inherit;font-size:.86rem;text-align:left;padding:.45rem 1rem .45rem 2.1rem;',
+      'cursor:pointer;position:relative;white-space:nowrap}',
+      '#wf-pdf-menu button:hover,#wf-pdf-menu button:focus-visible{background:rgba(245,241,232,.1);outline:none}',
+      '#wf-pdf-menu button[aria-checked="true"]{color:#C9A961}',
+      '#wf-pdf-menu button[aria-checked="true"]:before{content:"";position:absolute;left:.9rem;top:50%;',
+      'width:.55rem;height:.3rem;border-left:2px solid #C9A961;border-bottom:2px solid #C9A961;',
+      'transform:translateY(-70%) rotate(-45deg)}',
+      '#wf-pdf-menu .wf-pdf-key{margin-left:auto;padding-left:1.5rem;opacity:.5;font-size:.78rem}',
+      '#wf-pdf-menu hr{border:0;border-top:1px solid rgba(245,241,232,.12);margin:.35rem 0}',
+      '@media(pointer:coarse){#wf-pdf .wf-pdf-sep,#wf-pdf-menu{display:none!important}}',
       '@media(pointer:coarse){#wf-pdf .wf-pdf-zoom{display:none}}'
     ].join('');
     document.head.appendChild(s);
@@ -349,12 +399,19 @@
         '<div id="wf-pdf-title"></div>' +
         '<button class="wf-pdf-btn" data-act="spread" style="display:none"></button>' +
         '<button class="wf-pdf-btn wf-pdf-zoom" data-act="out">' + icon('<circle cx="11" cy="11" r="7"/><path d="M8 11h6M20 20l-4.4-4.4"/>') + '</button>' +
-        '<button class="wf-pdf-btn wf-pdf-zoom wf-pdf-fit" data-act="fit" disabled></button>' +
+        '<button class="wf-pdf-btn wf-pdf-zoom wf-pdf-pct" data-act="pct" aria-haspopup="menu" aria-expanded="false">' +
+          '<span></span>' + icon('<path d="M5 9l7 7 7-7"/>') + '</button>' +
         '<button class="wf-pdf-btn wf-pdf-zoom" data-act="in">' + icon('<circle cx="11" cy="11" r="7"/><path d="M8 11h6M11 8v6M20 20l-4.4-4.4"/>') + '</button>' +
+        '<span class="wf-pdf-sep wf-pdf-zoom"></span>' +
+        '<button class="wf-pdf-btn wf-pdf-zoom wf-pdf-one" data-act="actual" aria-pressed="false">1:1</button>' +
+        '<button class="wf-pdf-btn wf-pdf-zoom" data-act="fitpage" aria-pressed="false">' +
+          icon('<path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/><rect x="8.5" y="7.5" width="7" height="9" rx=".6"/>') + '</button>' +
+        '<span class="wf-pdf-sep wf-pdf-zoom"></span>' +
         '<button class="wf-pdf-btn" data-act="dl">' + icon('<path d="M12 3v12M7.5 10.5 12 15l4.5-4.5M4 20h16"/>') + '</button>' +
         '<button class="wf-pdf-btn" data-act="share">' + icon('<path d="M12 15V4M8 7.5 12 3.5l4 4M5 13v6.5h14V13"/>') + '</button>' +
         '<button class="wf-pdf-btn" data-act="close">' + icon('<path d="M6 6l12 12M18 6 6 18"/>') + '</button>' +
       '</div>' +
+      '<div id="wf-pdf-menu" role="menu"></div>' +
       '<div id="wf-pdf-view"><div id="wf-pdf-row">' +
         '<div id="wf-pdf-stage"><canvas id="wf-pdf-canvas"></canvas>' +
         '<canvas id="wf-pdf-canvas2"></canvas></div>' +
@@ -385,6 +442,8 @@
       view: o.querySelector('#wf-pdf-view'),
       row: o.querySelector('#wf-pdf-row'),
       sides: o.querySelectorAll('.wf-pdf-side'),
+      menu: o.querySelector('#wf-pdf-menu'),
+      pct: o.querySelector('[data-act="pct"]'),
       stage: o.querySelector('#wf-pdf-stage'),
       canvas: o.querySelector('#wf-pdf-canvas'),
       canvas2: o.querySelector('#wf-pdf-canvas2'),
@@ -411,19 +470,101 @@
   }
 
   function label() {
-    var m = { out: 'zoomOut', 'in': 'zoomIn', fit: 'zoomReset', dl: 'download', share: 'share', close: 'close', prev: 'prev', next: 'next', jump: 'jump' };
+    var m = { out: 'zoomOut', 'in': 'zoomIn', pct: 'zoomPct', actual: 'actual', fitpage: 'fitPage', dl: 'download', share: 'share', close: 'close', prev: 'prev', next: 'next', jump: 'jump' };
     var b = el.root.querySelectorAll('[data-act]');
     for (var i = 0; i < b.length; i++) {
       var k = m[b[i].getAttribute('data-act')];
       if (k) { b[i].setAttribute('aria-label', t(k)); b[i].setAttribute('title', t(k)); }
     }
-    el.root.querySelector('[data-act="fit"]').textContent = lang() === 'en' ? '100%' : '100\u00a0%';
   }
 
-  /* "100 %" nur anklickbar, wenn wirklich gezoomt ist */
+  function pctText(a) {
+    var n = Math.round(a * 100);
+    return lang() === 'en' ? n + '%' : n + '\u00a0%';
+  }
+
+  /* Aktueller Massstab (1 = 100 %) */
+  function absNow() { return lastFit ? lastFit * zoom / CSS_UNIT : 0; }
+
   function zoomUi() {
-    var f = el && el.root.querySelector('[data-act="fit"]');
-    if (f) f.disabled = zoom <= 1.005;
+    if (!el) return;
+    var a = absNow();
+    el.pct.firstChild.textContent = a ? pctText(a) : '';
+    var isAct = zoomMode === 'abs' && Math.abs(zoomAbs - 1) < 0.005;
+    el.root.querySelector('[data-act="actual"]').setAttribute('aria-pressed', isAct ? 'true' : 'false');
+    el.root.querySelector('[data-act="fitpage"]').setAttribute('aria-pressed', zoomMode === 'page' ? 'true' : 'false');
+    if (menuOpen) fillMenu();
+  }
+
+  /* ---------- Zoom-Menue (Acrobat: Prozentfeld mit Liste) ---------- */
+  function fillMenu() {
+    var h = '';
+    function item(z, text, key, on) {
+      h += '<button type="button" role="menuitemradio" data-act="zoomto" data-z="' + z + '" aria-checked="' +
+           (on ? 'true' : 'false') + '"><span>' + text + '</span>' +
+           (key ? '<span class="wf-pdf-key">' + key + '</span>' : '') + '</button>';
+    }
+    item('1', t('actual'), '1', zoomMode === 'abs' && Math.abs(zoomAbs - 1) < 0.005);
+    item('page', t('fitPage'), '0', zoomMode === 'page');
+    item('width', t('fitWidth'), '2', zoomMode === 'width');
+    h += '<hr>';
+    for (var i = 0; i < PRESETS.length; i++) {
+      var z = PRESETS[i];
+      if (z === 1) continue;
+      item(String(z), pctText(z), '', zoomMode === 'abs' && Math.abs(zoomAbs - z) < 0.005);
+    }
+    el.menu.innerHTML = h;
+  }
+
+  function openMenu() {
+    fillMenu();
+    var br = el.pct.getBoundingClientRect(), rr = el.root.getBoundingClientRect();
+    el.menu.style.top = Math.round(br.bottom - rr.top + 6) + 'px';
+    el.menu.classList.add('is-on');
+    var w = el.menu.offsetWidth;
+    el.menu.style.left = Math.round(Math.min(br.left - rr.left, rr.width - w - 8)) + 'px';
+    el.pct.setAttribute('aria-expanded', 'true');
+    menuOpen = true;
+  }
+
+  function closeMenu() {
+    if (!menuOpen) return;
+    el.menu.classList.remove('is-on');
+    el.pct.setAttribute('aria-expanded', 'false');
+    menuOpen = false;
+  }
+
+  /* Grenzen fuer den relativen zoom: Touch wie bisher, Desktop absolut */
+  function zMin() { return coarse() || !lastFit ? MIN_ZOOM : Math.min(1, ABS_MIN * CSS_UNIT / lastFit); }
+  function zMax() { return coarse() || !lastFit ? MAX_ZOOM : Math.max(1, ABS_MAX * CSS_UNIT / lastFit); }
+
+  /* zoom aus dem Modus, mit den Massstaeben des letzten Renderns */
+  function modeZoom() {
+    if (!lastFit) return zoom;
+    if (zoomMode === 'page') return 1;
+    if (zoomMode === 'width') return lastFitW / lastFit;
+    return zoomAbs * CSS_UNIT / lastFit;
+  }
+
+  function setMode(m) {
+    if (m === 'page' || m === 'width') zoomMode = m;
+    else { zoomMode = 'abs'; zoomAbs = +m; }
+    setZoom(modeZoom(), null, null, false, true);
+    zoomUi();
+  }
+
+  /* +/-: naechste Stufe wie im Acrobat (Desktop); Touch hat keine Knoepfe */
+  function step(dir) {
+    var a = absNow();
+    if (!a || coarse()) { setZoom(dir > 0 ? zoom * 1.35 : zoom / 1.35); return; }
+    var next = null;
+    for (var i = 0; i < STEPS.length; i++) {
+      var s = STEPS[i];
+      if (dir > 0 && s > a + 0.005) { next = s; break; }
+      if (dir < 0 && s < a - 0.005) next = s;
+    }
+    if (next == null) return;
+    setMode(next);
   }
 
   function toast(text) {
@@ -510,6 +651,7 @@
     spreadDoc = view === 'spread' ? true : (view === 'single' ? false : SPREAD_RE.test(curFile));
     pageNo = 1;
     zoom = 1;
+    zoomMode = 'page';
     pageCount = 0;
     seq++;
 
@@ -632,6 +774,7 @@
   function close() {
     if (!open) return;
     open = false;
+    closeMenu();
     seq++;
     cancelRender();
     if (loadingTask) { try { loadingTask.destroy(); } catch (e) {} loadingTask = null; }
@@ -774,7 +917,9 @@
        Telefon im Hochformat gleich aus - dort ist die Breite ohnehin der
        engere Wert - liess die Seite auf Tablets und im Querformat aber weit
        ueber den Bildrand hinauslaufen. */
-    return Math.min(availW / (vp1.width * cols), availH / vp1.height);
+    var byW = availW / (vp1.width * cols);
+    lastFitW = byW;
+    return Math.min(byW, availH / vp1.height);
   }
 
   function render(my) {
@@ -792,6 +937,11 @@
       var cols = pages.length;
       var fit = fitScale(vp1, cols);
       placeSides(vp1.width * fit * cols);
+      lastFit = fit;
+      /* Modus in den relativen zoom umrechnen: so bleibt 100 % beim
+         Aendern der Fenstergroesse 100 %, "einpassen" passt neu ein. */
+      zoom = Math.max(zMin(), Math.min(zMax(), modeZoom()));
+      zoomUi();
       var zAt = zoom;
       var scale = fit * zAt;
       /* Auf Touch mit Vorrat rendern, damit Pinch-Zoom ohne Neurendern scharf
@@ -950,10 +1100,13 @@
     else if (k === 'Escape') { e.preventDefault(); closeJump(false); }
   }
 
-  function setZoom(z, ax, ay, now) {
-    z = Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, z));
+  function setZoom(z, ax, ay, now, keepMode) {
+    z = Math.max(zMin(), Math.min(zMax(), z));
+    /* Freies Zoomen (Knopf, Rad, Pinch, Doppelklick) = fester Massstab */
+    if (!keepMode && lastFit) { zoomMode = 'abs'; zoomAbs = lastFit * z / CSS_UNIT; }
     if (Math.abs(z - zoom) < 0.005) {
       if (now) { el.stage.style.transform = ''; el.stage.style.transformOrigin = ''; }
+      zoomUi();
       return;
     }
     zoom = z;
@@ -1020,6 +1173,11 @@
   /* ---------- Events ---------- */
   function onUiClick(e) {
     var b = e.target.closest ? e.target.closest('[data-act]') : null;
+    /* Offenes Menue: jeder Klick ausserhalb schliesst nur das Menue */
+    if (menuOpen && !(b && (b.getAttribute('data-act') === 'zoomto' || b === el.pct))) {
+      closeMenu();
+      if (!b) return;
+    }
     if (!b) {
       /* Klick auf den Hintergrund schliesst, Klick auf die Seite nicht */
       if (e.target === el.view || e.target === el.root || e.target === el.row) close();
@@ -1030,9 +1188,12 @@
     if (a === 'close') close();
     else if (a === 'prev') go(-1);
     else if (a === 'next') go(1);
-    else if (a === 'in') setZoom(zoom * 1.35);
-    else if (a === 'out') setZoom(zoom / 1.35);
-    else if (a === 'fit') setZoom(1);
+    else if (a === 'in') step(1);
+    else if (a === 'out') step(-1);
+    else if (a === 'pct') { if (menuOpen) closeMenu(); else openMenu(); }
+    else if (a === 'zoomto') { closeMenu(); setMode(b.getAttribute('data-z')); }
+    else if (a === 'actual') setMode(1);
+    else if (a === 'fitpage') setMode('page');
     else if (a === 'jump') openJump();
     else if (a === 'dl') download();
     else if (a === 'share') share();
@@ -1040,6 +1201,7 @@
       spreadPref = !spreadNow();
       if (spreadPref && pageNo > 1) pageNo = leftOf(pageNo);
       zoom = 1;
+      zoomMode = 'page';
       syncSpread();
       render(seq);
     }
@@ -1049,7 +1211,8 @@
     if (!el.stage.contains(e.target)) return;
     e.preventDefault();
     var r = el.view.getBoundingClientRect();
-    setZoom(zoom > 1.05 ? 1 : DBL_ZOOM, e.clientX - r.left, e.clientY - r.top);
+    if (zoomMode !== 'page') { zoomMode = 'page'; setZoom(1, e.clientX - r.left, e.clientY - r.top, false, true); zoomUi(); }
+    else setZoom(DBL_ZOOM, e.clientX - r.left, e.clientY - r.top);
   }
 
   function onWheel(e) {
@@ -1067,12 +1230,14 @@
        noch hochblubbert - sonst schliesst dasselbe Escape gleich das Overlay. */
     if (jumping || (el.jump && e.target === el.jump)) return;
     var k = e.key;
-    if (k === 'Escape') { e.preventDefault(); close(); }
+    if (k === 'Escape') { e.preventDefault(); if (menuOpen) closeMenu(); else close(); }
     else if (k === 'ArrowRight' || k === 'PageDown') { e.preventDefault(); go(1); }
     else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); go(-1); }
-    else if (k === '+' || k === '=') { e.preventDefault(); setZoom(zoom * 1.35); }
-    else if (k === '-') { e.preventDefault(); setZoom(zoom / 1.35); }
-    else if (k === '0') { e.preventDefault(); setZoom(1); }
+    else if (k === '+' || k === '=') { e.preventDefault(); step(1); }
+    else if (k === '-') { e.preventDefault(); step(-1); }
+    else if (k === '0') { e.preventDefault(); setMode('page'); }
+    else if (k === '1') { e.preventDefault(); setMode(1); }
+    else if (k === '2') { e.preventDefault(); setMode('width'); }
   }
 
   /* Touch: 2 Finger = Pinch (Live-Transform, danach scharf neu rendern),
@@ -1121,7 +1286,7 @@
     if (tState.mode === 'pinch' && e.touches.length === 2) {
       e.preventDefault();
       var k = dist(e.touches[0], e.touches[1]) / tState.d0;
-      k = Math.max(MIN_ZOOM / zoom, Math.min(MAX_ZOOM / zoom, k));
+      k = Math.max(zMin() / zoom, Math.min(zMax() / zoom, k));
       tState.k = k;
       el.stage.style.transform = 'scale(' + k + ')';
     } else if (tState.mode === 'swipe' && e.touches.length === 1) {
