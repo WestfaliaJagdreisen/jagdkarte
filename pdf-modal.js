@@ -1,4 +1,4 @@
-/*! Westfalia pdf-modal v1.0.27
+/*! Westfalia pdf-modal v1.0.28
  *  PDF-Links oeffnen in einem Overlay statt in einem neuen Tab.
  *  Blaettern, Zoomen, Download, Teilen. Rendert mit PDF.js auf Canvas,
  *  damit auch iOS/Android anzeigen koennen (iframe-PDF ist dort kaputt).
@@ -287,9 +287,6 @@
   var spreadPref = null;   /* null = automatisch, true/false = vom Nutzer gesetzt */
   var jumping = false;     /* Eingabefeld der Fussleiste ist offen */
   var cta = null;          /* { mode: 'form' | 'link', href, trip } oder null */
-  /* Nur Staging, bis der Knopf freigegeben ist. Auf der Live-Domain verhaelt
-     sich diese Version exakt wie 1.0.24. */
-  var CTA_ON = /(\.webflow\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
 
 
   /* ---------- Helfer ---------- */
@@ -767,7 +764,6 @@
 
   /* Positivliste: was hier nicht erkannt wird, bekommt keinen Knopf. */
   function ctaFor(a, href) {
-    if (!CTA_ON) return null;
     var en = lang() === 'en';
     var page = en ? '/en/enquiry' : '/anfrage';
     if (a.classList.contains('is-broschuere') && formHere()) return { mode: 'form', trip: true };
