@@ -1,4 +1,4 @@
-/*! Westfalia pdf-modal v1.0.26
+/*! Westfalia pdf-modal v1.0.27
  *  PDF-Links oeffnen in einem Overlay statt in einem neuen Tab.
  *  Blaettern, Zoomen, Download, Teilen. Rendert mit PDF.js auf Canvas,
  *  damit auch iOS/Android anzeigen koennen (iframe-PDF ist dort kaputt).
@@ -163,6 +163,12 @@
  *  Blaettern bleibt mittig (Desktop) bzw. links (Handy).
  *  v1.0.25 = dieselbe Version, Knopf nur auf *.webflow.io (Staging).
  *  v1.0.26 = Knopf ueberall.
+ *
+ *  v1.0.27: Knopf groesser und in der Mitte der Leiste, direkt unter der
+ *  Broschuere. Das Blaettern steht links, rechts der Satz vom Formular
+ *  (ab 900 px die erste Zeile, ab 1024 px beide). Auf dem Handy fuellt der
+ *  Knopf den Platz neben dem Blaettern.
+ *  v1.0.27 = Knopf nur auf *.webflow.io (Staging). v1.0.28 = ueberall.
  */
 (function () {
   'use strict';
@@ -212,7 +218,9 @@
       ctaTrip: 'Diese Reise anfragen',
       ctaTripShort: 'Reise anfragen',
       ctaGen: 'Anfrage stellen',
-      ctaGenShort: 'Anfrage stellen'
+      ctaGenShort: 'Anfrage stellen',
+      ctaNote1: 'Unverbindlich \u00b7 Kostenfrei',
+      ctaNote2: 'Pers\u00f6nliches Angebot in 2\u20133 Werktagen'
     },
     en: {
       loading: 'Loading brochure …',
@@ -237,7 +245,9 @@
       ctaTrip: 'Enquire about this hunt',
       ctaTripShort: 'Enquire',
       ctaGen: 'Send an enquiry',
-      ctaGenShort: 'Enquire'
+      ctaGenShort: 'Enquire',
+      ctaNote1: 'No obligation \u00b7 Free of charge',
+      ctaNote2: 'Personal offer within 2\u20133 working days'
     }
   };
 
@@ -277,6 +287,9 @@
   var spreadPref = null;   /* null = automatisch, true/false = vom Nutzer gesetzt */
   var jumping = false;     /* Eingabefeld der Fussleiste ist offen */
   var cta = null;          /* { mode: 'form' | 'link', href, trip } oder null */
+  /* Nur Staging, bis der Knopf freigegeben ist. Auf der Live-Domain verhaelt
+     sich diese Version exakt wie 1.0.24. */
+  var CTA_ON = /(\.webflow\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
 
 
   /* ---------- Helfer ---------- */
@@ -338,24 +351,40 @@
       'padding:.5rem .6rem calc(.5rem + env(safe-area-inset-bottom,0px));',
       'background:rgba(33,30,34,.88);border-top:1px solid rgba(245,241,232,.14)}',
       '#wf-pdf-pager{display:flex;align-items:center;justify-content:center;gap:.5rem}',
-      /* Anfrage-Knopf: Mitte bleibt die Mitte, weil links ein gleich breiter
-         Ausgleich steht. Auf dem Handy rueckt das Blaettern nach links. */
-      '#wf-pdf-foot.has-cta{display:grid;grid-template-columns:1fr auto 1fr}',
-      '#wf-pdf-foot.has-cta #wf-pdf-pager{grid-column:2}',
-      '#wf-pdf-cta{display:none}',
-      '#wf-pdf-foot.has-cta #wf-pdf-cta{display:flex;grid-column:3;justify-content:flex-end;visibility:visible}',
-      '#wf-pdf .wf-pdf-cta{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;',
-      'min-height:2.75rem;padding:0 1.35rem;border:1px solid #C9A961;border-radius:2px;background:#C9A961;color:#1F2E25;',
-      'font-family:"Raleway 600","Raleway 500",Raleway,Arial,sans-serif;font-weight:400;font-size:.8125rem;',
-      'line-height:1.2;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;',
+      /* Anfrage-Knopf in der Mitte. Beide Seitenspalten sind 1fr, darum steht er
+         genau unter der Broschuere, egal wie breit Blaettern und Satz sind. */
+      '#wf-pdf-foot.has-cta{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:1rem;',
+      'padding:.75rem 1rem calc(.75rem + env(safe-area-inset-bottom,0px))}',
+      '#wf-pdf-foot.has-cta #wf-pdf-pager{grid-column:1;justify-self:start}',
+      '#wf-pdf-cta,#wf-pdf-note{display:none}',
+      '#wf-pdf-foot.has-cta #wf-pdf-cta{display:flex;grid-column:2}',
+      '#wf-pdf-foot.has-cta #wf-pdf-note{display:block;grid-column:3;justify-self:end;text-align:right;',
+      'color:#E6DED2;font-family:"Raleway 500",Raleway,Arial,sans-serif;font-size:.875rem;line-height:1.5}',
+      '#wf-pdf-note span{display:block}',
+      '@media(max-width:1023px){#wf-pdf-note span+span{display:none}}',
+      '#wf-pdf .wf-pdf-cta{display:inline-flex;align-items:center;justify-content:center;gap:.75rem;box-sizing:border-box;',
+      'min-height:3.5rem;padding:0 2.25rem;border:1px solid #C9A961;border-radius:2px;background:#C9A961;color:#1F2E25;',
+      'font-family:"Raleway 600","Raleway 500",Raleway,Arial,sans-serif;font-weight:400;font-size:1rem;',
+      'line-height:1.2;letter-spacing:.06em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;',
       '-webkit-appearance:none;appearance:none;transition:background-color .15s ease,border-color .15s ease}',
       '#wf-pdf .wf-pdf-cta:hover{background:#D8BC7C;border-color:#D8BC7C}',
       '#wf-pdf .wf-pdf-cta:focus-visible{outline:2px solid #F5F1E8;outline-offset:2px}',
       '#wf-pdf .wf-pdf-cta-s{display:none}',
-      '@media(max-width:600px){#wf-pdf-foot.has-cta{display:flex;justify-content:space-between}',
-      '#wf-pdf-foot.has-cta #wf-pdf-pager{gap:.15rem}',
-      '#wf-pdf .wf-pdf-cta{padding:0 1rem;font-size:.75rem;letter-spacing:.06em}',
-      '#wf-pdf .wf-pdf-cta-l{display:none}#wf-pdf .wf-pdf-cta-s{display:inline}}',
+      /* Der englische Text ist laenger: unter 900 px kein Satz, unter 768 px
+         der kurze Knopftext, sonst stoesst der Knopf ans Blaettern. */
+      '@media(max-width:899px){#wf-pdf-foot.has-cta #wf-pdf-note{display:none}#wf-pdf .wf-pdf-cta{padding:0 1.5rem}}',
+      '@media(max-width:767px){#wf-pdf .wf-pdf-cta-l{display:none}#wf-pdf .wf-pdf-cta-s{display:inline}}',
+      /* Niedrige Fenster (Handy quer): Hoehe gehoert der Broschuere */
+      '@media(max-height:500px){#wf-pdf-foot.has-cta{padding-top:.4rem;padding-bottom:calc(.4rem + env(safe-area-inset-bottom,0px))}',
+      '#wf-pdf .wf-pdf-cta{min-height:2.75rem}}',
+      '@media(max-width:680px){#wf-pdf-foot.has-cta{display:flex;justify-content:flex-start;gap:.5rem;',
+      'padding:.5rem .6rem calc(.5rem + env(safe-area-inset-bottom,0px))}',
+      '#wf-pdf-foot.has-cta #wf-pdf-pager{gap:0;flex:0 0 auto}',
+      '#wf-pdf-foot.has-cta #wf-pdf-pageno,#wf-pdf-foot.has-cta #wf-pdf-jump{min-width:3.25rem;width:auto}',
+      '#wf-pdf-foot.has-cta #wf-pdf-jump{width:3.75rem}',
+      '#wf-pdf-foot.has-cta #wf-pdf-cta{flex:1 1 auto;min-width:0}',
+      '#wf-pdf .wf-pdf-cta{flex:1 1 auto;min-width:0;min-height:3.25rem;padding:0 .5rem;gap:.5rem;',
+      'font-size:clamp(.75rem,3.7vw,.9375rem);letter-spacing:.04em}}',
       '#wf-pdf-pageno{color:#F5F1E8;font-family:Oswald,"Oswald Local",sans-serif;font-size:.82rem;',
       'letter-spacing:.08em;min-width:4.5rem;opacity:.9;cursor:pointer;',
       /* 44px hohes Tippziel. Die Zahl steht optisch genau wie vorher, nur die
@@ -471,6 +500,7 @@
         '<button class="wf-pdf-btn" data-act="next">' + icon('<path d="M9.5 5 16 12l-6.5 7"/>') + '</button>' +
         '</div>' +
         '<div id="wf-pdf-cta"></div>' +
+        '<div id="wf-pdf-note"></div>' +
       '</div>';
     document.body.appendChild(o);
 
@@ -495,6 +525,7 @@
       foot: o.querySelector('#wf-pdf-foot'),
       pager: o.querySelector('#wf-pdf-pager'),
       cta: o.querySelector('#wf-pdf-cta'),
+      note: o.querySelector('#wf-pdf-note'),
       pageno: o.querySelector('#wf-pdf-pageno'),
       jump: o.querySelector('#wf-pdf-jump'),
       toast: toast
@@ -736,6 +767,7 @@
 
   /* Positivliste: was hier nicht erkannt wird, bekommt keinen Knopf. */
   function ctaFor(a, href) {
+    if (!CTA_ON) return null;
     var en = lang() === 'en';
     var page = en ? '/en/enquiry' : '/anfrage';
     if (a.classList.contains('is-broschuere') && formHere()) return { mode: 'form', trip: true };
@@ -771,6 +803,7 @@
   function buildCta() {
     el.foot.classList.toggle('has-cta', !!cta);
     el.cta.textContent = '';
+    el.note.textContent = '';
     if (!cta) return;
     /* Sprung auf derselben Seite als <button>: ein Link mit # wuerde den
        Webflow-Scroller ausloesen, waehrend die Seite noch gesperrt ist. */
@@ -782,9 +815,16 @@
     var l = document.createElement('span'), s = document.createElement('span');
     l.className = 'wf-pdf-cta-l'; l.textContent = t(k);
     s.className = 'wf-pdf-cta-s'; s.textContent = t(k + 'Short');
-    b.appendChild(l); b.appendChild(s);
+    var p = document.createElement('span');
+    p.setAttribute('aria-hidden', 'true'); p.textContent = '\u2192';
+    b.appendChild(l); b.appendChild(s); b.appendChild(p);
     b.addEventListener('click', onCta, false);
     el.cta.appendChild(b);
+    for (var i = 1; i < 3; i++) {
+      var z = document.createElement('span');
+      z.textContent = t('ctaNote' + i);
+      el.note.appendChild(z);
+    }
   }
 
   /* Ohne Knopf wie bisher: die ganze Leiste verschwindet. Mit Knopf bleibt sie
