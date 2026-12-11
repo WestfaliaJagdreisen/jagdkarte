@@ -1,4 +1,4 @@
-/*! Westfalia pdf-modal v1.0.18
+/*! Westfalia pdf-modal v1.0.25
  *  PDF-Links oeffnen in einem Overlay statt in einem neuen Tab.
  *  Blaettern, Zoomen, Download, Teilen. Rendert mit PDF.js auf Canvas,
  *  damit auch iOS/Android anzeigen koennen (iframe-PDF ist dort kaputt).
@@ -151,6 +151,16 @@
  *  +/- springen wie im Acrobat auf die naechste Stufe. Tasten: 0 Seite,
  *  1 Originalgroesse, 2 Breite (auch mit Strg/Cmd). Desktop: 25-300 %.
  *  Touch unveraendert (Pinch zwischen Seite einpassen und 4-fach).
+ *
+ *  v1.0.25: Anfrage-Knopf rechts in der Fussleiste. Nur bei Dokumenten, die
+ *  zu einer Reise oder zum Angebot gehoeren (Positivliste in ctaFor()):
+ *  - Broschuere auf einer Produktseite -> Overlay zu, Sprung zum Formular
+ *    #anfrage-formular derselben Seite.
+ *  - Broschuerenkarte auf /jagdreisen -> /anfrage mit Reiseziel und Wildart.
+ *  - Katalog und Preisliste im Footer -> /anfrage (dort: Sprung zum Formular).
+ *  Gutschein, Widerruf usw. bekommen keinen Knopf. Ein Klick meldet
+ *  broschuere_anfrage_klick an den dataLayer, download_klick bleibt wie es ist.
+ *  Blaettern bleibt mittig (Desktop) bzw. links (Handy).
  */
 (function () {
   'use strict';
@@ -196,7 +206,11 @@
       page: 'Seite',
       jump: 'Seite aufrufen',
       twoPage: 'Doppelseite',
-      onePage: 'Einzelseite'
+      onePage: 'Einzelseite',
+      ctaTrip: 'Diese Reise anfragen',
+      ctaTripShort: 'Reise anfragen',
+      ctaGen: 'Anfrage stellen',
+      ctaGenShort: 'Anfrage stellen'
     },
     en: {
       loading: 'Loading brochure …',
@@ -217,7 +231,11 @@
       page: 'Page',
       jump: 'Go to page',
       twoPage: 'Two pages',
-      onePage: 'Single page'
+      onePage: 'Single page',
+      ctaTrip: 'Enquire about this hunt',
+      ctaTripShort: 'Enquire',
+      ctaGen: 'Send an enquiry',
+      ctaGenShort: 'Enquire'
     }
   };
 
@@ -256,6 +274,11 @@
   var spreadDoc = false;   /* darf dieses Dokument ueberhaupt als Doppelseite? */
   var spreadPref = null;   /* null = automatisch, true/false = vom Nutzer gesetzt */
   var jumping = false;     /* Eingabefeld der Fussleiste ist offen */
+  var cta = null;          /* { mode: 'form' | 'link', href, trip } oder null */
+
+  /* Nur Staging, bis der Knopf freigegeben ist. Auf der Live-Domain verhaelt
+     sich diese Version exakt wie 1.0.24. */
+  var CTA_ON = /(\.webflow\.io|^localhost|^127\.0\.0\.1)$/.test(location.hostname);
 
   /* ---------- Helfer ---------- */
   function isPdfHref(h) { return /\.pdf(\?|#|$)/i.test(h || ''); }
@@ -315,6 +338,25 @@
       '#wf-pdf-foot{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:.5rem;',
       'padding:.5rem .6rem calc(.5rem + env(safe-area-inset-bottom,0px));',
       'background:rgba(33,30,34,.88);border-top:1px solid rgba(245,241,232,.14)}',
+      '#wf-pdf-pager{display:flex;align-items:center;justify-content:center;gap:.5rem}',
+      /* Anfrage-Knopf: Mitte bleibt die Mitte, weil links ein gleich breiter
+         Ausgleich steht. Auf dem Handy rueckt das Blaettern nach links. */
+      '#wf-pdf-foot.has-cta{display:grid;grid-template-columns:1fr auto 1fr}',
+      '#wf-pdf-foot.has-cta #wf-pdf-pager{grid-column:2}',
+      '#wf-pdf-cta{display:none}',
+      '#wf-pdf-foot.has-cta #wf-pdf-cta{display:flex;grid-column:3;justify-content:flex-end;visibility:visible}',
+      '#wf-pdf .wf-pdf-cta{display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;',
+      'min-height:2.75rem;padding:0 1.35rem;border:1px solid #C9A961;border-radius:2px;background:#C9A961;color:#1F2E25;',
+      'font-family:"Raleway 600","Raleway 500",Raleway,Arial,sans-serif;font-weight:400;font-size:.8125rem;',
+      'line-height:1.2;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;white-space:nowrap;cursor:pointer;',
+      '-webkit-appearance:none;appearance:none;transition:background-color .15s ease,border-color .15s ease}',
+      '#wf-pdf .wf-pdf-cta:hover{background:#D8BC7C;border-color:#D8BC7C}',
+      '#wf-pdf .wf-pdf-cta:focus-visible{outline:2px solid #F5F1E8;outline-offset:2px}',
+      '#wf-pdf .wf-pdf-cta-s{display:none}',
+      '@media(max-width:600px){#wf-pdf-foot.has-cta{display:flex;justify-content:space-between}',
+      '#wf-pdf-foot.has-cta #wf-pdf-pager{gap:.15rem}',
+      '#wf-pdf .wf-pdf-cta{padding:0 1rem;font-size:.75rem;letter-spacing:.06em}',
+      '#wf-pdf .wf-pdf-cta-l{display:none}#wf-pdf .wf-pdf-cta-s{display:inline}}',
       '#wf-pdf-pageno{color:#F5F1E8;font-family:Oswald,"Oswald Local",sans-serif;font-size:.82rem;',
       'letter-spacing:.08em;min-width:4.5rem;opacity:.9;cursor:pointer;',
       /* 44px hohes Tippziel. Die Zahl steht optisch genau wie vorher, nur die
@@ -422,11 +464,14 @@
       '<button class="wf-pdf-btn wf-pdf-side" data-act="next">' +
         '<svg viewBox="0 0 24 40" aria-hidden="true"><path d="M7 4 18 20 7 36"/></svg></button>' +
       '<div id="wf-pdf-foot">' +
+        '<div id="wf-pdf-pager">' +
         '<button class="wf-pdf-btn" data-act="prev">' + icon('<path d="M14.5 5 8 12l6.5 7"/>') + '</button>' +
         '<div id="wf-pdf-pageno" data-act="jump"></div>' +
         '<input id="wf-pdf-jump" type="text" inputmode="numeric" autocomplete="off" ' +
           'spellcheck="false" style="display:none">' +
         '<button class="wf-pdf-btn" data-act="next">' + icon('<path d="M9.5 5 16 12l-6.5 7"/>') + '</button>' +
+        '</div>' +
+        '<div id="wf-pdf-cta"></div>' +
       '</div>';
     document.body.appendChild(o);
 
@@ -449,6 +494,8 @@
       canvas2: o.querySelector('#wf-pdf-canvas2'),
       msg: o.querySelector('#wf-pdf-msg'),
       foot: o.querySelector('#wf-pdf-foot'),
+      pager: o.querySelector('#wf-pdf-pager'),
+      cta: o.querySelector('#wf-pdf-cta'),
       pageno: o.querySelector('#wf-pdf-pageno'),
       jump: o.querySelector('#wf-pdf-jump'),
       toast: toast
@@ -642,8 +689,9 @@
   }
 
   /* ---------- Oeffnen / Schliessen ---------- */
-  function openUrl(url, title, view) {
+  function openUrl(url, title, view, target) {
     if (!el) build();
+    cta = target || null;
     curUrl = url;
     curTitle = title;
     curFile = fileName(url);
@@ -663,7 +711,8 @@
     el.stage.style.transformOrigin = '';
     el.stage.classList.remove('is-spread');
     el.stage.style.transform = '';
-    el.foot.style.visibility = 'hidden';
+    buildCta();
+    footVis(false);
     closeJump(false);
     el.pageno.textContent = '';
     msg(t('loading'));
@@ -681,6 +730,127 @@
     }
 
     load(seq);
+  }
+
+  /* ---------- Anfrage-Knopf (v1.0.25) ---------- */
+  function formHere() { return document.getElementById('anfrage-formular'); }
+
+  /* Positivliste: was hier nicht erkannt wird, bekommt keinen Knopf. */
+  function ctaFor(a, href) {
+    if (!CTA_ON) return null;
+    var en = lang() === 'en';
+    var page = en ? '/en/enquiry' : '/anfrage';
+    if (a.classList.contains('is-broschuere') && formHere()) return { mode: 'form', trip: true };
+    if (a.classList.contains('brosch-card') || a.classList.contains('broschuere-link')) {
+      var q = [], land = '', wild = '', art = '', box = null, i;
+      var src = document.querySelectorAll('.broschuere-data a.broschuere-link');
+      for (i = 0; i < src.length && !box; i++) {
+        if (src[i].href === a.href) box = src[i].closest('[data-land]');
+      }
+      if (box) {
+        land = box.getAttribute('data-land') || '';
+        wild = box.getAttribute('data-wild') || '';
+        art = box.getAttribute('data-jagdart') || '';
+      } else {
+        var eb = a.querySelector('.brosch-eb');
+        land = eb ? eb.textContent : '';
+      }
+      if (land.trim()) q.push('reiseziel=' + encodeURIComponent(land.trim()));
+      /* Mehrere Wildarten: das Formular kennt nur eine, also die erste */
+      wild = wild.split(',')[0].trim();
+      if (wild) q.push('wildart=' + encodeURIComponent(wild));
+      /* Nur die reine Drueckjagd: sie stellt im Formular die Jagdart um */
+      if (art.trim() === 'Dr\u00fcckjagd') q.push('jagdart=' + encodeURIComponent('Dr\u00fcckjagd'));
+      return { mode: 'link', trip: true, href: page + (q.length ? '?' + q.join('&') : '') };
+    }
+    if (SPREAD_RE.test(fileName(href))) {
+      if (location.pathname.replace(/\/$/, '') === page && formHere()) return { mode: 'form', trip: false };
+      return { mode: 'link', trip: false, href: page };
+    }
+    return null;
+  }
+
+  function buildCta() {
+    el.foot.classList.toggle('has-cta', !!cta);
+    el.cta.textContent = '';
+    if (!cta) return;
+    /* Sprung auf derselben Seite als <button>: ein Link mit # wuerde den
+       Webflow-Scroller ausloesen, waehrend die Seite noch gesperrt ist. */
+    var b = document.createElement(cta.mode === 'link' ? 'a' : 'button');
+    b.className = 'wf-pdf-cta';
+    if (cta.mode === 'link') b.setAttribute('href', cta.href);
+    else b.type = 'button';
+    var k = cta.trip ? 'ctaTrip' : 'ctaGen';
+    var l = document.createElement('span'), s = document.createElement('span');
+    l.className = 'wf-pdf-cta-l'; l.textContent = t(k);
+    s.className = 'wf-pdf-cta-s'; s.textContent = t(k + 'Short');
+    b.appendChild(l); b.appendChild(s);
+    b.addEventListener('click', onCta, false);
+    el.cta.appendChild(b);
+  }
+
+  /* Ohne Knopf wie bisher: die ganze Leiste verschwindet. Mit Knopf bleibt sie
+     stehen (auch beim Laden und bei einseitigen PDFs), nur das Blaettern fehlt. */
+  function footVis(on) {
+    el.foot.style.visibility = on || cta ? 'visible' : 'hidden';
+    el.pager.style.visibility = on ? '' : 'hidden';
+  }
+
+  function onCta(e) {
+    var c = cta;
+    if (!c) return;
+    try {
+      (window.dataLayer = window.dataLayer || []).push({
+        event: 'broschuere_anfrage_klick', file_name: curFile,
+        download_name: curTitle, ziel: c.mode === 'form' ? 'formular' : 'anfrage'
+      });
+    } catch (x) {}
+    if (c.mode === 'link') {
+      if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;   /* neuer Tab */
+      e.preventDefault();
+      /* e.currentTarget.href statt c.href: QuelleLinksV1 haengt beim Klick die
+         Herkunft an. replace() ersetzt unseren eigenen History-Eintrag, sonst
+         braeuchte es danach zweimal "Zurueck". */
+      var url = e.currentTarget.href;
+      if (histPushed) location.replace(url); else location.assign(url);
+      return;
+    }
+    closeThen(toForm);
+  }
+
+  /* close() geht per history.back() zurueck, und der Browser stellt danach die
+     alte Scrollposition wieder her. Erst danach darf gesprungen werden. */
+  function closeThen(fn) {
+    var wait = histPushed, done = false;
+    function run() {
+      if (done) return;
+      done = true;
+      window.removeEventListener('popstate', run, false);
+      setTimeout(fn, 30);
+    }
+    if (wait) { window.addEventListener('popstate', run, false); setTimeout(run, 500); }
+    close();
+    if (!wait) run();
+  }
+
+  function toForm() {
+    var f = formHere();
+    if (!f) return;
+    var touched = false, ev = ['wheel', 'touchstart', 'keydown', 'mousedown'], i;
+    function stop() { touched = true; }
+    for (i = 0; i < ev.length; i++) window.addEventListener(ev[i], stop, { passive: true, once: true });
+    function align() {
+      if (touched || open) return;
+      var m = parseFloat(getComputedStyle(f).scrollMarginTop) || 0;
+      var d = f.getBoundingClientRect().top - m;
+      if (Math.abs(d) < 3) return;
+      window.scrollTo({ top: (window.pageYOffset || 0) + d, left: 0, behavior: 'instant' });
+    }
+    align();
+    /* Nachziehen, falls Bilder darueber erst jetzt laden und die Seite waechst */
+    setTimeout(align, 250); setTimeout(align, 800); setTimeout(align, 1600);
+    if (!f.hasAttribute('tabindex')) { f.setAttribute('tabindex', '-1'); f.style.outline = 'none'; }
+    try { f.focus({ preventScroll: true }); } catch (x) {}
   }
 
   /* Eigene Range-Quelle fuer PDF.js (v1.0.18). Liefert einen
@@ -734,7 +904,7 @@
       pageCount = d.numPages;
       msg('');
       el.canvas.style.display = 'block';
-      el.foot.style.visibility = pageCount > 1 ? 'visible' : 'hidden';
+      footVis(pageCount > 1);
       el.root.classList.toggle('wf-pdf-1p', pageCount <= 1);
       render(my);
     })['catch'](function (e) {
@@ -1370,6 +1540,6 @@
     if (!isPdfHref(href)) return;
     if (!('Promise' in window) || !document.body.closest) return;   /* zu alt: Neuer Tab bleibt */
     e.preventDefault();
-    openUrl(a.href, titleFrom(a, href), a.getAttribute('data-pdf-view'));
+    openUrl(a.href, titleFrom(a, href), a.getAttribute('data-pdf-view'), ctaFor(a, href));
   }, false);
 })();
